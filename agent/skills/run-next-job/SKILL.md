@@ -15,12 +15,38 @@ Job CLI (keeps the queue secret in one place):
 
 ## Steps
 
-### 1. Claim the next job
+### 1. Claim the next job — ALWAYS WITH `--only`
+
 ```
-node D:\Projects\bellomy-workpapers\agent\job-cli.mjs claim
+node D:\Projects\bellomy-workpapers\agent\job-cli.mjs claim --only <this box's set>
 ```
-This returns `{ ok, job }`. **If `job` is `null`, the queue is empty** - tell Billy so and stop.
+
+| Box | Set | Why |
+|---|---|---|
+| **cvadserver** | `--only return` plus whatever else it is told to take | the only box that touches UltraTax |
+| **any second box** | `--only cut,guide` | no AVD, so safe to run in parallel |
+
+⛔ **Never a bare `claim`.** It takes the oldest queued job of ANY type. On a second box that
+means it can take a **`return`** — and Thomson Virtual Office allows **ONE connection
+firm-wide**, so opening the Windows App there evicts whoever is mid-keying (ultratax-robot
+RULES §8e). It can also take a **`request`**, which publishes a client-facing worksheet link
+and must be started by a human. `--only` gives each box a **disjoint** set, which is what
+makes two boxes orderable at all; the queue itself does not enforce any of this.
+
+This returns `{ ok, job }`. Read the response before acting on it:
+
+- **`job` is `null`** — nothing queued that this box may run. Tell Billy and stop. A `request`
+  or a `return` may still be sitting there, so name it rather than reporting "queue empty".
+- **`"lost": true`** — another agent won a concurrent claim; exit code is 1. **Do not run it
+  and do not retry past it.** The claim is not atomic (the Worker read-modify-writes one KV
+  key with no compare-and-swap), so this is the designed outcome, not a transient error. Say
+  who won and stop.
+- **`"verified": "unchecked"`** — the claim stands but could not be confirmed, because the
+  verifying read can be edge-cached. Proceed, and say so when you announce the job.
+
 Claiming already flips the job to `running` on the queue, so the Workpapers badge updates.
+That is why **nothing** may happen before the claim succeeds: a claim on a box that cannot
+finish the work strands the job in-flight.
 
 Read these fields off the claimed job: `id`, `process`, `client`, `year`, `path`, `prompt`, `requester`.
 
