@@ -30,8 +30,18 @@
 //   return   -> NEVER run headless. The UltraTax RPA needs computer-use, which
 //               only exists inside a desktop Claude session.
 //
-// ONE JOB AT A TIME is enforced globally: the daemon refuses to claim anything
-// while any job is already `running`, whoever owns it.
+// WHICH of those this daemon actually takes is PER MACHINE - config.local.json
+// { "autoRun": [...] } or BW_AUTO_RUN - so two machines get disjoint sets instead
+// of racing for the same head of the queue. Billy's split, 2026-11-16: cvadserver
+// takes `cut`, the second box takes `guide`, which rides the cut -> guide chain
+// above so they pipeline on different clients. Unconfigured means 'cut,guide',
+// i.e. today's behaviour, so a SECOND machine must set its own.
+//
+// ONE JOB AT A TIME is now PER AGENT, not global (was: global until 2026-11-16,
+// which silently serialised the two machines). Still global, on purpose:
+//   - a job this agent already owns, so a restart cannot double-run one
+//   - ANY `return` job anywhere, because Virtual Office allows one connection
+//     firm-wide and keying is the delicate, expensive one
 
 import { readFileSync, appendFileSync, mkdirSync } from 'node:fs'
 import { spawn } from 'node:child_process'
@@ -52,12 +62,51 @@ const SWEEP_MS = 10 * 60e3   // backstop only, for a frame missed during a recon
 const BACKOFF = [1000, 2000, 5000, 10000, 20000, 30000]
 
 // Which process types this daemon may run with nobody watching.
-const AUTO_RUN = new Set(['guide', 'cut'])
+//
+// PER MACHINE, from config.local.json { "autoRun": ["cut"] } or BW_AUTO_RUN=cut. It used to
+// be hardcoded ['guide','cut'], which is fine with one machine and wrong with two: both
+// daemons would draw from the same head of the same queue and ordering would come down to
+// who asked first.
+//
+// Billy's split, 2026-11-16: cvadserver takes `cut`, the second box takes `guide`. That rides
+// the chain the Worker already has - a finished `cut` queues the matching `guide` - so the
+// boxes PIPELINE on different clients instead of racing for the same job.
+//
+// The default stays 'cut,guide' so an unconfigured machine behaves as before. That means a
+// second machine MUST set its own autoRun; config.local.json is per-machine and gitignored
+// (it holds the secret), so that is where it belongs. The set is logged at startup.
+const AUTO_RUNNABLE = ['cut', 'guide']        // request and return are NEVER headless
+const AUTO_RUN = new Set(
+  String(process.env.BW_AUTO_RUN ||
+         (Array.isArray(CFG.autoRun) ? CFG.autoRun.join(',') : CFG.autoRun) ||
+         'cut,guide')
+    .split(',').map(s => s.trim()).filter(Boolean)
+)
+for (const p of AUTO_RUN) {
+  // Refuse to start rather than silently ignoring a bad value. An autoRun of ["guid"] would
+  // otherwise leave a daemon that holds the socket, logs nothing unusual and runs nothing;
+  // and an autoRun naming `request` or `return` must never be honoured at all - a request
+  // publishes a client-facing link and a return needs computer-use, which does not exist
+  // here.
+  if (!AUTO_RUNNABLE.includes(p)) {
+    // NOT log(): it closes over LOG, a const declared below this point, so calling it here
+    // would throw a TDZ ReferenceError instead of printing why the daemon refused to start.
+    process.stderr.write(
+      `FATAL: autoRun contains "${p}". Only ${AUTO_RUNNABLE.join(' and ')} may run headless.\n`)
+    process.exit(2)
+  }
+}
+
+// config.local.json's `repos` has existed since this daemon was written and was read by
+// NOTHING - REPO_FOR was hardcoded, so a machine whose checkouts live elsewhere would have
+// been sent to a path that does not exist on it. Merging it over the defaults makes that key
+// real. cvadserver's own config names the same paths as the defaults, so nothing moves here.
 const REPO_FOR = {
   guide: 'D:\\Projects\\taxguide-builder',
   cut: 'D:\\Projects\\taxguide-builder',
   request: 'D:\\Projects\\request-builder',
   return: 'D:\\Projects\\taxguide-builder',
+  ...(CFG.repos && typeof CFG.repos === 'object' && !Array.isArray(CFG.repos) ? CFG.repos : {}),
 }
 
 const LOG_DIR = join(REPO, 'logs')
@@ -113,10 +162,30 @@ async function dispatch(why) {
           `${attempts} looks — already claimed elsewhere, or KV is lagging badly`)
     }
 
-    // Global one-at-a-time. If anything is running — this daemon, a desktop
-    // session, another machine — we keep our hands off.
-    const running = jobs.find(j => j.status === 'running')
-    if (running) { log(`[${why}] a job is already running (${running.id}); standing down`); return }
+    // One at a time PER AGENT, not globally (Billy, 2026-11-16).
+    //
+    // This used to stand down whenever ANY job was running anywhere, "whoever owns it".
+    // With one machine that is just a safety net. With two it silently serialises them: a
+    // guide running on the second box stopped this daemon from cutting, which cancels out
+    // the whole reason for a second box.
+    //
+    // Two checks keep their GLOBAL reach, because neither is about throughput:
+    const mine = jobs.find(j => j.status === 'running' && j.agent === AGENT)
+    if (mine) {
+      // A restart can leave a job this agent owns marked `running`. Starting another would
+      // double-run it.
+      log(`[${why}] this agent already owns running job ${mine.id}; standing down`)
+      return
+    }
+    const keying = jobs.find(j => j.status === 'running' && j.process === 'return')
+    if (keying) {
+      // Thomson Virtual Office allows ONE connection firm-wide (ultratax-robot RULES 8e),
+      // and an entry run drives computer-use on a desktop session of this machine. Keying is
+      // the delicate, expensive one and a cut can wait a few minutes; the reverse is not
+      // true. This is deliberately conservative - remove it only with a reason.
+      log(`[${why}] a return job is keying (${keying.id}, ${keying.agent || 'unknown agent'}); standing down`)
+      return
+    }
 
     const queued = jobs.filter(j => j.status === 'queued').sort((a, b) => a.createdAt - b.createdAt)
     if (!queued.length) return

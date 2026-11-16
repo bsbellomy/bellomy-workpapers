@@ -3,8 +3,11 @@
   "workerUrl": "https://share.bellomycpa.com",
   "uploadSecret": "",
   "pollSeconds": 15,
+  "_autoRun": "PER MACHINE. Which process types the doorbell daemon may run with nobody watching. Only 'cut' and 'guide' are ever allowed and the daemon REFUSES TO START if this names 'request' (publishes a client-facing link) or 'return' (needs computer-use, which does not exist headless). Omitting it means ['cut','guide'], i.e. the pre-2026-11-16 behaviour. TWO MACHINES MUST NOT SHARE A SET: they would both draw from the same head of the same queue and ordering would come down to who asked first. The split is cvadserver ['cut'], second box ['guide'], which rides the cut -> guide chain so the boxes pipeline on different clients instead of racing. Override with BW_AUTO_RUN=cut.",
+  "autoRun": ["cut", "guide"],
   "repos": {
     "request": "D:\\Projects\\request-builder",
+    "cut": "D:\\Projects\\taxguide-builder",
     "guide": "D:\\Projects\\taxguide-builder",
     "return": "D:\\Projects\\taxguide-builder"
   }

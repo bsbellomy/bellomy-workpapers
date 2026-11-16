@@ -9,4 +9,7 @@ scanner/ScanHelper/obj/
 renderer-smoke.result.txt
 cloudflare-worker/.wrangler/
 agent/config.local.json
+# ... and any copy of it. It holds the upload secret, so a stray .bak or .old
+# beside it is a committable credential.
+agent/config.local.json.*
 agent/.state/
