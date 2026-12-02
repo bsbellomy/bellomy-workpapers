@@ -176,5 +176,15 @@ was right for two weeks**:
 - the repo copy lost the sentinel **arm** and **disarm** steps, so a box installed from the repo
   would run jobs with no stop hook at all.
 
-Found 2026-12-01 and merged to the union. **After any edit, copy the file to the other path and
-confirm the two hash the same** - `md5sum` both, do not eyeball them.
+Found 2026-12-01 and merged to the union. **After any edit, copy the file to the other path and confirm the two match** - do not
+eyeball them, and do NOT compare raw bytes. Compare with **line endings normalised**:
+
+```bash
+diff <(tr -d '\r' < "$USERPROFILE/.claude/skills/run-next-job/SKILL.md") \
+     <(tr -d '\r' < "D:/Projects/bellomy-workpapers/agent/skills/run-next-job/SKILL.md")
+```
+
+A plain `md5sum` disagrees on a freshly-cloned box even when the content is identical:
+`bellomy-workpapers` sets `core.autocrlf=true` and has no `.gitattributes`, so git stores the
+blob LF and writes **CRLF** on checkout, while the `~\.claude\skills` copy stays LF. Same file,
+different bytes - and a new box is exactly the case this guard exists for.
