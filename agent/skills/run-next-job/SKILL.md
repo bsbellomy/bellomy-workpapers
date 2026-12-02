@@ -50,6 +50,24 @@ finish the work strands the job in-flight.
 
 Read these fields off the claimed job: `id`, `process`, `client`, `year`, `path`, `prompt`, `requester`.
 
+**Then ARM THE STOP HOOK - not optional, not conditional.** Write the job identity into
+**this session's own** sentinel, so the turn cannot end while the job is in flight:
+
+```bash
+printf '%s\n' "<process> job <id> - <client> <year> - claimed <today>" > "$USERPROFILE/.claude/active-jobs/<session-id>"
+```
+
+**`<session-id>` is YOUR session's id, and you always know it** - it is the last directory
+component of your scratchpad path, and the basename of your transcript `.jsonl`. Use that
+exact string; do not invent one and do not reuse another session's.
+
+Why one file per session: the sentinel lives outside any repo so a job that changes working
+directory in step 3 keeps it, **but it is named for the session so it affects only this
+one**. The first version used a single global `~/.claude/KEEP-GOING` and it blocked every
+other session on the box mid-job (Billy, 2026-10-08). A stale global file is now ignored
+entirely. Hook and kill switch: `~/.claude/hooks/keep-going.py` and
+`~/.claude/active-jobs/<session-id>`.
+
 ### 2. Announce it
 Tell Billy in one line what you're about to run, e.g.
 `Running return prep for Cluck, Robert (2025) - queued by billy@LAPTOP.`
@@ -108,6 +126,17 @@ Billy is watching. Honor each skill's own confirmation gates (e.g. ultratax-robo
   node D:\Projects\bellomy-workpapers\agent\job-cli.mjs status <id> error "<why>"
   ```
 
+**Then DISARM the Stop hook - the same command on either path**, because a status of `error` is
+also a finished attempt and the session must be free to take the next job:
+
+```bash
+rm -f "$USERPROFILE/.claude/active-jobs/<session-id>" "$USERPROFILE/.claude/active-jobs/.<session-id>.count"
+```
+
+Disarm **after** the status call, never before: the sentinel has to outlive the last real step of
+the job. If a job is genuinely blocked on something only Billy can supply, report the blocker to
+the queue with `error`, then disarm - a blocked job is not a reason to sit in a blocked turn.
+
 ### 7. Next one
 Offer to drain the queue: run `list` to show what's left, and re-invoke this skill for the next
 job. Run **one at a time** - never start a second job while one is in progress.
@@ -125,3 +154,27 @@ Each cycle claims at most one job; a long RPA run simply holds the loop until it
 never overlap. Keep that dispatcher session open with keep-awake on. When the queue is empty the
 cycle does nothing and waits for the next poll. (Computer-use only exists inside a desktop session
 and no script can spawn one, so this kept-open loop is what makes pickup automatic.)
+
+---
+
+## TWO COPIES OF THIS FILE EXIST AND THEY MUST STAY IDENTICAL
+
+| path | role |
+|---|---|
+| `C:\Users\<you>\.claude\skills\run-next-job\SKILL.md` | the copy that **LOADS**, and the one `Export-Knowledge.ps1` carries to the other box as `user-skills` |
+| `D:\Projects\bellomy-workpapers\agent\skills\run-next-job\SKILL.md` | the copy that lives in the repo and gets **installed** onto a new box |
+
+**Edit one and you have changed nothing on the other.** On 2026-11-16 they were written twelve
+seconds apart and diverged, and because each gained something the other never got, **neither copy
+was right for two weeks**:
+
+- the loading copy lost the whole `cut` process - the repo/skill table, the CUT and GUIDE bullets,
+  the rule that the guide takes only the document *inventory* and **RE-READS every figure at
+  300-400 DPI**, and Billy's 2026-10-30 *"cut and guide are two INDEPENDENT processes, not two
+  phases of one job"*. That is the rule CLAUDE.md and ORIENTATION section 1 are built around, and
+  it is the one that stops a guide from cross-footing against its own extraction.
+- the repo copy lost the sentinel **arm** and **disarm** steps, so a box installed from the repo
+  would run jobs with no stop hook at all.
+
+Found 2026-12-01 and merged to the union. **After any edit, copy the file to the other path and
+confirm the two hash the same** - `md5sum` both, do not eyeball them.
