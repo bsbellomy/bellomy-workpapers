@@ -28,6 +28,9 @@ function isWordFile(name:string):boolean { return fileExt(name)==='doc'||fileExt
 function isExcelFile(name:string):boolean { return fileExt(name)==='xls'||fileExt(name)==='xlsx' }
 function isImageFile(name:string):boolean { const e=fileExt(name); return ['jpg','jpeg','png','gif','bmp','webp'].includes(e) }
 function isHtmlFile(name:string):boolean { const e=fileExt(name); return e==='html'||e==='htm' }
+// A Bellomy Notes file (styled stationery written by fs:createNotesFile) opens in
+// the built-in rich editor; any other .html opens in the read-only viewer.
+function isNotesHtml(html:string|null):boolean { return !!html && /name=["']bellomy-notes["']/.test(html) }
 // Inject a strict CSP so the sandboxed HTML can run its own scripts (charts,
 // interactivity) but can NEVER exfiltrate client data: no fetch/XHR/WebSocket
 // (connect-src 'none'), no external image beacons (img-src data:/blob: only),
@@ -2312,6 +2315,119 @@ function UploadInboxModal({onClose,onSaved}:{onClose:()=>void;onSaved:()=>void})
   )
 }
 
+// ── Rich notes editor ─────────────────────────────────────────────────────────
+// Edits a Bellomy Notes stationery file in place. The sheet itself renders inside
+// an iframe (so the saved HTML is exactly what you see), and the toolbar drives
+// the browser's own rich-text commands on that document. sandbox="allow-same-origin"
+// WITHOUT allow-scripts lets this parent read/format the doc while any script that
+// ever ends up pasted into the notes can never run.
+const NOTE_FONTS=['Georgia','Times New Roman','Arial','Calibri','Segoe UI','Verdana','Trebuchet MS','Courier New']
+const NOTE_SIZES=[11,12,13,14,16,18,22,28]
+function NotesEditor({initialHtml,path}:{initialHtml:string;path:string}){
+  const iframeRef=useRef<HTMLIFrameElement|null>(null)
+  const docRef=useRef<Document|null>(null)
+  const lastRange=useRef<Range|null>(null)
+  const saveTimer=useRef<ReturnType<typeof setTimeout>|null>(null)
+  const [status,setStatus]=useState<'idle'|'saving'|'saved'>('idle')
+  const [font,setFont]=useState('Georgia')
+  const [size,setSize]=useState(15)
+
+  const scheduleSave=useCallback(()=>{
+    if(saveTimer.current) clearTimeout(saveTimer.current)
+    setStatus('saving')
+    saveTimer.current=setTimeout(async()=>{
+      const doc=docRef.current; if(!doc) return
+      const html='<!DOCTYPE html>\n'+doc.documentElement.outerHTML
+      await api?.writeTextFile(path,html)
+      setStatus('saved')
+    },600)
+  },[path])
+
+  const saveSelection=useCallback(()=>{
+    const doc=docRef.current; if(!doc) return
+    const sel=doc.getSelection()
+    if(sel&&sel.rangeCount>0){
+      const r=sel.getRangeAt(0)
+      const c=doc.querySelector('.bw-content')
+      if(c&&c.contains(r.commonAncestorContainer)) lastRange.current=r.cloneRange()
+    }
+  },[])
+
+  function focusRestore():Document|null{
+    const doc=docRef.current; if(!doc) return null
+    const c=doc.querySelector('.bw-content') as HTMLElement|null
+    c?.focus()
+    if(lastRange.current){ const sel=doc.getSelection(); sel?.removeAllRanges(); sel?.addRange(lastRange.current) }
+    return doc
+  }
+  function exec(cmd:string,val?:string){
+    const doc=focusRestore(); if(!doc) return
+    try{ doc.execCommand(cmd,false,val) }catch{/* ignore */}
+    saveSelection(); scheduleSave()
+  }
+  function applyFontSize(px:number){
+    const doc=focusRestore(); if(!doc) return
+    try{
+      doc.execCommand('fontSize',false,'7')
+      doc.querySelectorAll('font[size="7"]').forEach(f=>{ const el=f as HTMLElement; el.removeAttribute('size'); el.style.fontSize=px+'px' })
+    }catch{/* ignore */}
+    saveSelection(); scheduleSave()
+  }
+
+  function onLoad(){
+    const doc=iframeRef.current?.contentDocument||null
+    docRef.current=doc
+    if(!doc) return
+    try{ doc.execCommand('styleWithCSS',false,'true') }catch{/* ignore */}
+    const c=doc.querySelector('.bw-content') as HTMLElement|null
+    if(c){
+      c.addEventListener('input',scheduleSave)
+      c.addEventListener('keyup',saveSelection)
+      c.addEventListener('mouseup',saveSelection)
+      doc.addEventListener('selectionchange',saveSelection)
+      setTimeout(()=>c.focus(),30)
+    }
+  }
+  useEffect(()=>()=>{ if(saveTimer.current) clearTimeout(saveTimer.current) },[])
+
+  const btn:React.CSSProperties={display:'flex',alignItems:'center',justifyContent:'center',width:28,height:28,borderRadius:5,border:`1px solid ${C.rule}`,backgroundColor:C.paperLight,color:C.inkSoft,cursor:'pointer',fontSize:13}
+  const stop=(e:React.MouseEvent)=>e.preventDefault()  // keep the iframe selection when clicking a toolbar control
+
+  return(
+    <div className="flex flex-col" style={{height:'100%',width:'100%'}}>
+      <div className="flex items-center gap-1.5 flex-wrap" style={{padding:'7px 10px',borderBottom:`1px solid ${C.rule}`,backgroundColor:C.paper}}>
+        <select value={font} onChange={e=>{setFont(e.target.value);exec('fontName',e.target.value)}} style={{...btn,width:132,fontFamily:font}} title="Font">
+          {NOTE_FONTS.map(f=><option key={f} value={f} style={{fontFamily:f}}>{f}</option>)}
+        </select>
+        <select value={size} onChange={e=>{const v=parseInt(e.target.value);setSize(v);applyFontSize(v)}} style={{...btn,width:58}} title="Size">
+          {NOTE_SIZES.map(s=><option key={s} value={s}>{s}</option>)}
+        </select>
+        <div style={{width:1,height:20,backgroundColor:C.rule,margin:'0 3px'}}/>
+        <button onMouseDown={stop} onClick={()=>exec('bold')} style={{...btn,fontWeight:800}} title="Bold">B</button>
+        <button onMouseDown={stop} onClick={()=>exec('italic')} style={{...btn,fontStyle:'italic',fontFamily:'Georgia,serif'}} title="Italic">I</button>
+        <button onMouseDown={stop} onClick={()=>exec('underline')} style={{...btn,textDecoration:'underline'}} title="Underline">U</button>
+        <div style={{width:1,height:20,backgroundColor:C.rule,margin:'0 3px'}}/>
+        <label onMouseDown={stop} style={{...btn,position:'relative'}} title="Text color">
+          <span style={{color:C.ochreDeep,fontWeight:800}}>A</span>
+          <input type="color" defaultValue="#2a2118" onChange={e=>exec('foreColor',e.target.value)} style={{position:'absolute',inset:0,opacity:0,cursor:'pointer'}}/>
+        </label>
+        <label onMouseDown={stop} style={{...btn,position:'relative'}} title="Highlight">
+          <span style={{backgroundColor:'#F2DFA8',padding:'0 3px',borderRadius:2,fontWeight:700}}>H</span>
+          <input type="color" defaultValue="#fff7cc" onChange={e=>exec('hiliteColor',e.target.value)} style={{position:'absolute',inset:0,opacity:0,cursor:'pointer'}}/>
+        </label>
+        <div style={{width:1,height:20,backgroundColor:C.rule,margin:'0 3px'}}/>
+        <button onMouseDown={stop} onClick={()=>exec('insertUnorderedList')} style={btn} title="Bullet list">•</button>
+        <button onMouseDown={stop} onClick={()=>exec('insertOrderedList')} style={{...btn,fontSize:11}} title="Numbered list">1.</button>
+        <button onMouseDown={stop} onClick={()=>exec('removeFormat')} style={{...btn,fontSize:11}} title="Clear formatting">⨯</button>
+        <div className="flex-1"/>
+        <span className="mono" style={{fontSize:10,color:C.inkFaint}}>{status==='saving'?'Saving…':status==='saved'?'Saved':''}</span>
+      </div>
+      <iframe ref={iframeRef} srcDoc={initialHtml} onLoad={onLoad} title="Notes"
+        sandbox="allow-same-origin" style={{flex:1,width:'100%',border:'none',background:'transparent'}}/>
+    </div>
+  )
+}
+
 // ── App ───────────────────────────────────────────────────────────────────────
 
 // Clamp a context-menu to the viewport: flip it upward/leftward when it would
@@ -3527,11 +3643,11 @@ export default function App(){
                           const target=activeFolder
                           if(!target) return
                           const r=await api?.createNotesFile(target.path,author)
-                          if(!r?.ok) alert('Could not create notes file: '+(r?.error??'Unknown error'))
-                          else{
-                            refreshDocs(500)
-                            if(r.openError) alert('Notes file created but could not be opened automatically: '+r.openError)
-                          }
+                          if(!r?.ok||!r.path){ alert('Could not create notes file: '+(r?.error??'Unknown error')); return }
+                          refreshDocs(500)
+                          // Open the new notes file straight into the built-in editor.
+                          const name=r.path.split(/[\\/]/).pop()||'Notes.html'
+                          setSelectedFile({name,type:'file',path:r.path,annotations:{tickmarks:[],signoffs:[]}})
                         }}
                         disabled={!activeFolder}
                         title={activeFolder?`Add notes file to "${activeFolder.name}"`:'Select a folder first'}
@@ -3722,6 +3838,10 @@ export default function App(){
                       ?<img src={imageUrl} alt={selectedFile.name} style={{maxWidth:'100%',display:'block',borderRadius:2,boxShadow:'0 4px 24px rgba(26,22,18,0.3)'}}/>
                       :<div style={{color:C.inkFaint,fontSize:12,fontFamily:'Georgia,serif'}}>Loading…</div>
                     }
+                  </div>
+                ):selectedFile&&isHtmlFile(selectedFile.name)&&isNotesHtml(htmlContent)?(
+                  <div style={{width:'100%',height:'100%'}}>
+                    <NotesEditor key={selectedFile.path} initialHtml={htmlContent as string} path={selectedFile.path}/>
                   </div>
                 ):selectedFile&&isHtmlFile(selectedFile.name)?(
                   <div className="mx-auto" style={{width:'100%',maxWidth:900,height:'100%'}}>

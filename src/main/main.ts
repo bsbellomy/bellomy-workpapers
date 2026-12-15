@@ -1214,7 +1214,53 @@ ipcMain.on('fs:startNativeDrag', (event, filePaths: string[]) => {
   }
 })
 
-// ── Create a Notes text file in a folder (named "<year> Notes - Author - Date.txt") ──
+// ── Create a rich Notes file (styled HTML stationery, edited in-app) ──────────
+// The marker <meta name="bellomy-notes"> tells the renderer to open this in the
+// built-in rich editor instead of the read-only HTML viewer. The content region
+// is .bw-content, bracketed by markers so edits swap cleanly. The file is a valid,
+// self-contained page: it also opens and prints from any browser.
+function notesTemplate(title: string, metaMain: string, metaSub: string): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="bellomy-notes" content="1">
+<title>${title}</title>
+<style>
+  :root{--ink:#2a2118;--ink-soft:#5a4e3f;--gold:#A8771F;--gold-deep:#7a5615;--paper:#fffdf6;}
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;height:100%;}
+  body{font-family:Georgia,Cambria,'Times New Roman',serif;color:var(--ink);
+    background:#e7dfcc;background-image:radial-gradient(1200px 600px at 50% -5%,#f8f2e3,#e3dbc6);
+    padding:26px 16px;-webkit-font-smoothing:antialiased;}
+  .sheet{max-width:780px;margin:0 auto;background:var(--paper);border:1px solid #e6dcc4;border-radius:4px;
+    box-shadow:0 12px 40px rgba(60,46,20,.20);position:relative;overflow:hidden;padding-bottom:56px;}
+  .sheet::before{content:'';position:absolute;top:0;left:0;right:0;height:6px;
+    background:linear-gradient(90deg,var(--gold-deep),var(--gold),#ecd58a,var(--gold));}
+  .lh{padding:30px 52px 16px;border-bottom:1px solid #efe4cb;display:flex;align-items:flex-end;justify-content:space-between;gap:16px;}
+  .firm{font-size:23px;font-weight:700;letter-spacing:.3px;}
+  .firm .amp{color:var(--gold);}
+  .tag{font-family:Arial,Helvetica,sans-serif;font-size:10px;letter-spacing:2.5px;text-transform:uppercase;color:var(--gold-deep);margin-top:3px;}
+  .meta{font-family:Arial,Helvetica,sans-serif;font-size:11px;color:var(--ink-soft);text-align:right;line-height:1.7;}
+  .meta b{color:var(--ink);font-size:12px;}
+  .bw-content{padding:28px 52px 0;min-height:560px;font-size:15px;line-height:1.9;outline:none;}
+  .bw-content:empty::before{content:'Start typing your notes\\2026';color:#bcae95;font-style:italic;}
+  .bw-content p{margin:0 0 12px;}
+  @media print{body{background:#fff;padding:0;}.sheet{box-shadow:none;border:none;}}
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="lh">
+      <div><div class="firm">Bellomy <span class="amp">Accounting</span></div><div class="tag">Client Notes</div></div>
+      <div class="meta">${metaMain}<br>${metaSub}</div>
+    </div>
+    <div class="bw-content" contenteditable="true"><!--bw-content-start--><!--bw-content-end--></div>
+  </div>
+</body>
+</html>`
+}
+
 ipcMain.handle('fs:createNotesFile', async (_e, folderPath: string, author?: string) => {
   try {
     const folderName = path.basename(folderPath)
@@ -1222,12 +1268,14 @@ ipcMain.handle('fs:createNotesFile', async (_e, folderPath: string, author?: str
     const dateStr = new Date().toISOString().slice(0, 10)
     const authorPart = author?.trim() ? ` - ${author.trim()}` : ''
     const baseName = yearMatch ? `${yearMatch[0]} Notes${authorPart} - ${dateStr}` : `Notes${authorPart} - ${dateStr}`
-    let dest = path.join(folderPath, `${baseName}.txt`)
+    let dest = path.join(folderPath, `${baseName}.html`)
     let n = 2
-    while (fs.existsSync(dest)) { dest = path.join(folderPath, `${baseName} (${n}).txt`); n++ }
-    fs.writeFileSync(dest, '', 'utf8')
-    const result = await shell.openPath(dest)
-    if (result) return { ok: true, path: dest, openError: result }
+    while (fs.existsSync(dest)) { dest = path.join(folderPath, `${baseName} (${n}).html`); n++ }
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    const sub: string[] = []
+    if (author?.trim()) sub.push('Prepared by ' + esc(author.trim()))
+    sub.push(new Date().toLocaleDateString())
+    fs.writeFileSync(dest, notesTemplate(esc(baseName), `<b>${esc(folderName)}</b>`, sub.join(' &middot; ')), 'utf8')
     return { ok: true, path: dest }
   } catch (e: unknown) {
     return { ok: false, error: String(e) }
