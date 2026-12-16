@@ -7,7 +7,11 @@ import crypto from 'crypto'
 import os from 'os'
 import { pathToFileURL } from 'url'
 import * as ann from './annotations'
-import { NOTES_FONT_FACES } from './notesFonts'
+import { NOTES_FONT_FACES, NOTES_FONT_FACE_MAP } from './notesFonts'
+
+// Default handwriting font for a new note. New notes embed only this font's face;
+// other fonts are injected live by the editor and embedded on save only if used.
+const DEFAULT_NOTE_FONT = 'Permanent Marker'
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
 
@@ -1227,7 +1231,7 @@ function notesTemplate(title: string, metaMain: string, metaSub: string): string
 <meta charset="utf-8">
 <meta name="bellomy-notes" content="1">
 <title>${title}</title>
-<style id="bw-fonts">${NOTES_FONT_FACES}</style>
+<style id="bw-fonts">${NOTES_FONT_FACE_MAP[DEFAULT_NOTE_FONT]}</style>
 <style>
   :root{--ink:#2a2118;--ink-soft:#5a4e3f;--gold:#A8771F;--gold-deep:#7a5615;--paper:#fffdf6;}
   *{box-sizing:border-box;}
@@ -1245,7 +1249,7 @@ function notesTemplate(title: string, metaMain: string, metaSub: string): string
   .tag{font-family:Arial,Helvetica,sans-serif;font-size:10px;letter-spacing:2.5px;text-transform:uppercase;color:var(--gold-deep);margin-top:3px;}
   .meta{font-family:Arial,Helvetica,sans-serif;font-size:11px;color:var(--ink-soft);text-align:right;line-height:1.7;}
   .meta b{color:var(--ink);font-size:12px;}
-  .bw-content{padding:28px 52px 0;min-height:560px;font-family:'Permanent Marker','Caveat',cursive;font-size:22px;line-height:1.45;outline:none;}
+  .bw-content{padding:28px 52px 0;min-height:560px;font-family:'Permanent Marker',cursive;color:#C0392B;font-size:22px;line-height:1.45;outline:none;}
   .bw-content:empty::before{content:'Start typing your notes\\2026';color:#bcae95;font-style:italic;}
   .bw-content p{margin:0 0 12px;}
   @media print{body{background:#fff;padding:0;}.sheet{box-shadow:none;border:none;}}
@@ -1267,6 +1271,8 @@ function notesTemplate(title: string, metaMain: string, metaSub: string): string
 // editor can inject it into any note it opens — including ones created before a font
 // was added — so every toolbar font renders and is persisted on the next save.
 ipcMain.handle('notes:fontFaces', () => NOTES_FONT_FACES)
+// family name -> its @font-face CSS, so the editor can embed only the fonts a note uses.
+ipcMain.handle('notes:fontFaceMap', () => NOTES_FONT_FACE_MAP)
 
 ipcMain.handle('fs:createNotesFile', async (_e, folderPath: string, author?: string) => {
   try {

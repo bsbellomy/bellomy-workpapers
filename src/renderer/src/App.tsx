@@ -83,6 +83,7 @@ const api = (window as unknown as { electronAPI?: {
   testWriteAccess:(folderPath:string)=>Promise<{ok:boolean;error?:string}>
   createNotesFile:(p:string,author?:string)=>Promise<{ok:boolean;error?:string;path?:string;openError?:string}>
   getNotesFontFaces:()=>Promise<string>
+  getNotesFontFaceMap:()=>Promise<Record<string,string>>
   startNativeDrag:(paths:string[])=>void
   readTextFile:   (p:string)=>Promise<{ok:boolean;error?:string;content?:string}>
   writeTextFile:  (p:string,content:string)=>Promise<{ok:boolean;error?:string}>
@@ -2324,11 +2325,45 @@ function UploadInboxModal({onClose,onSaved}:{onClose:()=>void;onSaved:()=>void})
 // ever ends up pasted into the notes can never run.
 const NOTE_FONTS=['Caveat','Patrick Hand','Kalam','Dancing Script','Shadows Into Light','Architects Daughter','Gloria Hallelujah','Reenie Beanie','Indie Flower','Permanent Marker','Coming Soon','Georgia','Times New Roman','Arial','Calibri','Segoe UI','Verdana','Trebuchet MS','Courier New']
 const NOTE_SIZES=[12,14,16,18,20,22,24,28,32]
+// Preset text colours (first, red, is the new-note default set by the template) and
+// highlighter colours, shown as one-click swatches instead of the OS colour wheel.
+const NOTE_COLORS=[
+  {name:'Red',hex:'#C0392B'},
+  {name:'Black',hex:'#2A2118'},
+  {name:'Blue',hex:'#1F5FA8'},
+  {name:'Green',hex:'#2E7D32'},
+  {name:'Purple',hex:'#6D3B9E'},
+  {name:'Orange',hex:'#C77A1A'},
+]
+const NOTE_HILITES=[
+  {name:'Yellow',hex:'#FFF2A8'},
+  {name:'Green',hex:'#CDEFC4'},
+  {name:'Pink',hex:'#FAD1E0'},
+  {name:'Blue',hex:'#CFE3FA'},
+]
+// Which embedded handwriting families a note actually uses: its base/default font plus
+// any font applied to a span, limited to fonts we have faces for. Used so a saved note
+// embeds only those @font-faces.
+function usedFamilies(doc:Document,map:Record<string,string>):string[]{
+  const set=new Set<string>()
+  const content=doc.querySelector('.bw-content') as HTMLElement|null
+  const norm=(ff:string)=>ff.split(',')[0].replace(/['"]/g,'').trim()
+  if(content){
+    try{ const base=doc.defaultView?.getComputedStyle(content).fontFamily||''; const n=norm(base); if(map[n]) set.add(n) }catch{/* ignore */}
+    content.querySelectorAll('*').forEach(el=>{
+      const ff=(el as HTMLElement).style?.fontFamily; if(ff){ const n=norm(ff); if(map[n]) set.add(n) }
+      const face=el.getAttribute?.('face'); if(face&&map[face]) set.add(face)
+    })
+  }
+  if(set.size===0 && map['Permanent Marker']) set.add('Permanent Marker')
+  return [...set]
+}
 function NotesEditor({initialHtml,path}:{initialHtml:string;path:string}){
   const iframeRef=useRef<HTMLIFrameElement|null>(null)
   const docRef=useRef<Document|null>(null)
   const lastRange=useRef<Range|null>(null)
   const saveTimer=useRef<ReturnType<typeof setTimeout>|null>(null)
+  const faceMapRef=useRef<Record<string,string>|null>(null)
   const [status,setStatus]=useState<'idle'|'saving'|'saved'>('idle')
   const [font,setFont]=useState('Permanent Marker')
   const [size,setSize]=useState(22)
@@ -2338,7 +2373,18 @@ function NotesEditor({initialHtml,path}:{initialHtml:string;path:string}){
     setStatus('saving')
     saveTimer.current=setTimeout(async()=>{
       const doc=docRef.current; if(!doc) return
-      const html='<!DOCTYPE html>\n'+doc.documentElement.outerHTML
+      // Serialize a CLONE so the live doc keeps the full font set for editing while the
+      // SAVED file embeds only the fonts the note actually uses — keeping the file small
+      // so writes to mapped/network drives stay fast.
+      const clone=doc.documentElement.cloneNode(true) as HTMLElement
+      const map=faceMapRef.current
+      if(map){
+        const used=usedFamilies(doc,map)
+        let st=clone.querySelector('#bw-fonts') as HTMLStyleElement|null
+        if(!st){ st=doc.createElement('style'); st.id='bw-fonts'; clone.querySelector('head')?.appendChild(st) }
+        st.textContent=used.map(f=>map[f]).join('\n')
+      }
+      const html='<!DOCTYPE html>\n'+clone.outerHTML
       await api?.writeTextFile(path,html)
       setStatus('saved')
     },600)
@@ -2380,16 +2426,18 @@ function NotesEditor({initialHtml,path}:{initialHtml:string;path:string}){
     docRef.current=doc
     if(!doc) return
     try{ doc.execCommand('styleWithCSS',false,'true') }catch{/* ignore */}
-    // Ensure the full current handwriting font set is present in this note, even if it
-    // was created before some fonts were added — so every toolbar font renders. This
-    // becomes part of the file on the next save, permanently upgrading older notes.
+    // Load the full font set into #bw-fonts so every toolbar font renders while editing.
+    // This is NOT saved as-is: the save step clones the doc and shrinks #bw-fonts to only
+    // the fonts the note uses, so the file on disk stays small. No save is triggered here.
     ;(async()=>{
       try{
-        const faces=await api?.getNotesFontFaces(); if(!faces||!docRef.current) return
+        const [faces,map]=await Promise.all([api?.getNotesFontFaces(),api?.getNotesFontFaceMap()])
+        if(map) faceMapRef.current=map
+        if(!faces||!docRef.current) return
         const d=docRef.current
         let st=d.getElementById('bw-fonts') as HTMLStyleElement|null
         if(!st){ st=d.createElement('style'); st.id='bw-fonts'; d.head.appendChild(st) }
-        if(st.textContent!==faces){ st.textContent=faces; scheduleSave() }
+        if(st.textContent!==faces) st.textContent=faces
       }catch{/* ignore */}
     })()
     const c=doc.querySelector('.bw-content') as HTMLElement|null
@@ -2420,14 +2468,17 @@ function NotesEditor({initialHtml,path}:{initialHtml:string;path:string}){
         <button onMouseDown={stop} onClick={()=>exec('italic')} style={{...btn,fontStyle:'italic',fontFamily:'Georgia,serif'}} title="Italic">I</button>
         <button onMouseDown={stop} onClick={()=>exec('underline')} style={{...btn,textDecoration:'underline'}} title="Underline">U</button>
         <div style={{width:1,height:20,backgroundColor:C.rule,margin:'0 3px'}}/>
-        <label onMouseDown={stop} style={{...btn,position:'relative'}} title="Text color">
-          <span style={{color:C.ochreDeep,fontWeight:800}}>A</span>
-          <input type="color" defaultValue="#2a2118" onChange={e=>exec('foreColor',e.target.value)} style={{position:'absolute',inset:0,opacity:0,cursor:'pointer'}}/>
-        </label>
-        <label onMouseDown={stop} style={{...btn,position:'relative'}} title="Highlight">
-          <span style={{backgroundColor:'#F2DFA8',padding:'0 3px',borderRadius:2,fontWeight:700}}>H</span>
-          <input type="color" defaultValue="#fff7cc" onChange={e=>exec('hiliteColor',e.target.value)} style={{position:'absolute',inset:0,opacity:0,cursor:'pointer'}}/>
-        </label>
+        {NOTE_COLORS.map(c=>(
+          <button key={c.hex} onMouseDown={stop} onClick={()=>exec('foreColor',c.hex)} title={`Text: ${c.name}`}
+            style={{width:20,height:20,borderRadius:'50%',border:`1px solid ${C.rule}`,backgroundColor:c.hex,cursor:'pointer',padding:0}}/>
+        ))}
+        <div style={{width:1,height:20,backgroundColor:C.rule,margin:'0 3px'}}/>
+        {NOTE_HILITES.map(h=>(
+          <button key={h.hex} onMouseDown={stop} onClick={()=>exec('hiliteColor',h.hex)} title={`Highlight: ${h.name}`}
+            style={{...btn,width:22,height:22,backgroundColor:h.hex,fontWeight:700,color:C.inkSoft}}>H</button>
+        ))}
+        <button onMouseDown={stop} onClick={()=>exec('hiliteColor','transparent')} title="Remove highlight"
+          style={{...btn,width:22,height:22,fontSize:11}}>⌫</button>
         <div style={{width:1,height:20,backgroundColor:C.rule,margin:'0 3px'}}/>
         <button onMouseDown={stop} onClick={()=>exec('insertUnorderedList')} style={btn} title="Bullet list">•</button>
         <button onMouseDown={stop} onClick={()=>exec('insertOrderedList')} style={{...btn,fontSize:11}} title="Numbered list">1.</button>
