@@ -43,8 +43,8 @@
 //   - ANY `return` job anywhere, because Virtual Office allows one connection
 //     firm-wide and keying is the delicate, expensive one
 
-import { readFileSync, appendFileSync, mkdirSync } from 'node:fs'
-import { spawn } from 'node:child_process'
+import { readFileSync, appendFileSync, mkdirSync, readdirSync, statSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -196,6 +196,86 @@ function credentialBlocks(why) {
   return true
 }
 
+// -- did it actually finish? ------------------------------------------------
+// A headless run that exits 0 without reporting is NOT the same as one that crashed. See the
+// header comment: the work may be complete and committed. Rather than trust the child or
+// guess, ask the gate that already decides whether a cut is finished.
+//
+// The job carries the client's NAME and T: path, never the TaxFlow id, so the folder has to
+// be found rather than looked up: exactly one clients/<ID>/<year> directory should have been
+// written during the run. Exactly one, or we decline to judge.
+function clientFolderTouched(repo, year, startedAt) {
+  const root = join(repo, 'clients')
+  let ids
+  try { ids = readdirSync(root) } catch { return [] }
+  const hits = []
+  for (const id of ids) {
+    const dir = join(root, id, String(year))
+    try {
+      if (!statSync(dir).isDirectory()) continue
+      // the run wrote into it: the directory itself, or extracted/, moved after it started
+      const stamps = [statSync(dir).mtimeMs]
+      for (const sub of ['extracted', 'split']) {
+        try { stamps.push(statSync(join(dir, sub)).mtimeMs) } catch {}
+      }
+      if (Math.max(...stamps) >= startedAt) hits.push({ id, dir })
+    } catch {}
+  }
+  return hits
+}
+
+// Run the phase-appropriate gate. Returns {ok, detail}.
+function gatePasses(repo, process_, rel) {
+  const args = process_ === 'cut'
+    ? ['tools/audit_intake.py', rel, '--phase', '1']
+    : ['tools/audit_intake.py', rel]
+  const r = spawnSync('python', ['-I', ...args], { cwd: repo, encoding: 'utf8', shell: true })
+  const out = String((r.stdout || '') + (r.stderr || ''))
+  const line = (out.split(/\r?\n/).filter(l => /^RESULT:/.test(l.trim())).pop() || '').trim()
+  if (r.status !== 0) return { ok: false, detail: line || `gate exited ${r.status}` }
+  if (process_ !== 'guide') return { ok: true, detail: line }
+  // a guide must also satisfy the format gate before anyone calls it finished
+  const g = spawnSync('python', ['-I', 'tools/audit_guide.py', rel],
+                      { cwd: repo, encoding: 'utf8', shell: true })
+  const gline = (String((g.stdout || '') + (g.stderr || '')).split(/\r?\n/)
+                 .filter(l => /^RESULT:/.test(l.trim())).pop() || '').trim()
+  return { ok: g.status === 0, detail: `${line}; ${gline}` }
+}
+
+// Decide a job whose run exited 0 but said nothing. Returns a {status, note}.
+function judgeSilentRun(job, startedAt) {
+  const repo = REPO_FOR[job.process] || REPO
+  const year = job.year || new Date().getFullYear()
+  const hits = clientFolderTouched(repo, year, startedAt)
+  const stillSays = 'the run exited CLEANLY (0) without reporting. DO NOT simply requeue a cut: ' +
+                    'if it finished, re-running it uploads the split set to the client a second time.'
+  if (hits.length !== 1) {
+    return {
+      status: 'error',
+      note: `${stillSays} Could not verify: ${hits.length} client folder(s) under ` +
+            `${repo}\\clients matched the run window, so the gate was not run.`,
+    }
+  }
+  const { id, dir } = hits[0]
+  const rel = `clients/${id}/${year}`
+  let verdict
+  try { verdict = gatePasses(repo, job.process, rel) } catch (e) {
+    return { status: 'error', note: `${stillSays} Gate could not be run on ${rel}: ${e.message}` }
+  }
+  if (verdict.ok) {
+    return {
+      status: 'done',
+      note: `run exited 0 without reporting, but the work is complete: ${rel} passes the ` +
+            `gate (${verdict.detail}). Status set by the daemon, not by the run.`,
+    }
+  }
+  return {
+    status: 'error',
+    note: `${stillSays} ${rel} does NOT pass the gate (${verdict.detail}), so the work is ` +
+          `genuinely incomplete.`,
+  }
+}
+
 // ── dispatch ────────────────────────────────────────────────────────────────
 let busy = false
 const announced = new Set()   // job ids we have already said "waiting for a human" about
@@ -280,16 +360,23 @@ async function dispatch(why) {
     }
 
     log(`[${why}] running ${job.process} job ${job.id} — ${job.client} ${job.year}`)
+    const startedAt = Date.now()
     const code = await runHeadless(job)
 
-    // The run marks its own status. If it died without doing so, say so loudly
-    // rather than leaving the job stuck in `running` forever.
+    // The run marks its own status. If it did not, do NOT assume it failed: exit 0 means it
+    // finished cleanly and may simply have skipped the report (see judgeSilentRun).
     const after = await findJob(job.id).catch(() => null)
     const stillRunning = after ? after.status === 'running' : true
     if (stillRunning) {
-      await setStatus(job.id, 'error',
-        `headless run exited ${code} without reporting status — see logs/doorbell.log`)
-      log(`job ${job.id} FAILED: exit ${code}, status not reported`)
+      if (code === 0) {
+        const { status, note } = judgeSilentRun(job, startedAt)
+        await setStatus(job.id, status, note)
+        log(`job ${job.id} exited 0 without reporting — daemon judged it ${status.toUpperCase()}: ${note}`)
+      } else {
+        await setStatus(job.id, 'error',
+          `headless run exited ${code} without reporting status — see logs/doorbell.log`)
+        log(`job ${job.id} FAILED: exit ${code}, status not reported`)
+      }
     } else {
       log(`job ${job.id} finished, exit ${code}`)
     }
