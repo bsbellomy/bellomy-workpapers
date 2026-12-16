@@ -2429,18 +2429,32 @@ function NotesEditor({initialHtml,path}:{initialHtml:string;path:string}){
     saveSelection(); scheduleSave()
   }
   function applyFontSize(px:number){
+    // Set size by DIRECTLY wrapping the selection in a span with the exact px — not via
+    // execCommand('fontSize'), which (depending on the styleWithCSS state when invoked
+    // from the toolbar) applied a fixed keyword size, so every size came out the same and
+    // oversized. This is independent of command state, so it always takes effect.
     const doc=focusRestore(); if(!doc) return
+    const content=doc.querySelector('.bw-content') as HTMLElement|null; if(!content) return
+    const sel=doc.getSelection(); if(!sel||sel.rangeCount===0){ scheduleSave(); return }
+    const range=sel.getRangeAt(0)
+    if(range.collapsed){
+      // Nothing highlighted: size the whole current line/block (or the note if there's no
+      // block), so clicking into a line and picking a size just works.
+      let node:Node|null=range.startContainer, block:HTMLElement|null=null
+      while(node&&node!==content){ if(node.nodeType===1&&/^(DIV|P|LI|H[1-6])$/.test((node as HTMLElement).tagName)){ block=node as HTMLElement; break } node=node.parentNode }
+      range.selectNodeContents(block||content)
+    }
     try{
-      // execCommand('fontSize') only emits a <font size> tag we can rewrite to an exact
-      // px when styleWithCSS is OFF; with it ON (needed for colour/font commands) it
-      // applies a fixed keyword size and the px never takes effect — so every size looked
-      // the same. Toggle it off for this one command, convert to px, then restore.
-      doc.execCommand('styleWithCSS',false,'false')
-      doc.execCommand('fontSize',false,'7')
-      doc.querySelectorAll('font[size="7"]').forEach(f=>{ const el=f as HTMLElement; el.removeAttribute('size'); el.style.fontSize=px+'px' })
-      doc.execCommand('styleWithCSS',false,'true')
+      const span=doc.createElement('span')
+      span.style.fontSize=px+'px'
+      span.appendChild(range.extractContents())
+      // Clear any inner font-size so this size wins uniformly across the selection.
+      span.querySelectorAll('[style]').forEach(el=>{ (el as HTMLElement).style.fontSize='' })
+      range.insertNode(span)
+      const r2=doc.createRange(); r2.selectNodeContents(span); sel.removeAllRanges(); sel.addRange(r2)
+      lastRange.current=r2.cloneRange()
     }catch{/* ignore */}
-    saveSelection(); scheduleSave()
+    scheduleSave()
   }
 
   function onLoad(){
@@ -2479,10 +2493,10 @@ function NotesEditor({initialHtml,path}:{initialHtml:string;path:string}){
   return(
     <div className="flex flex-col" style={{height:'100%',width:'100%'}}>
       <div className="flex items-center gap-1.5 flex-wrap" style={{padding:'7px 10px',borderBottom:`1px solid ${C.rule}`,backgroundColor:C.paper}}>
-        <select value={font} onChange={e=>{setFont(e.target.value);exec('fontName',e.target.value)}} style={{...btn,width:132,fontFamily:font}} title="Font">
+        <select value={font} onMouseDown={()=>saveSelection()} onChange={e=>{setFont(e.target.value);exec('fontName',e.target.value)}} style={{...btn,width:132,fontFamily:font}} title="Font">
           {NOTE_FONTS.map(f=><option key={f} value={f} style={{fontFamily:f}}>{f}</option>)}
         </select>
-        <select value={size} onChange={e=>{const v=parseInt(e.target.value);setSize(v);applyFontSize(v)}} style={{...btn,width:58}} title="Size">
+        <select value={size} onMouseDown={()=>saveSelection()} onChange={e=>{const v=parseInt(e.target.value);setSize(v);applyFontSize(v)}} style={{...btn,width:58}} title="Size">
           {NOTE_SIZES.map(s=><option key={s} value={s}>{s}</option>)}
         </select>
         <div style={{width:1,height:20,backgroundColor:C.rule,margin:'0 3px'}}/>
