@@ -1227,8 +1227,8 @@ function notesTemplate(title: string, metaMain: string, metaSub: string): string
 <meta charset="utf-8">
 <meta name="bellomy-notes" content="1">
 <title>${title}</title>
+<style id="bw-fonts">${NOTES_FONT_FACES}</style>
 <style>
-${NOTES_FONT_FACES}
   :root{--ink:#2a2118;--ink-soft:#5a4e3f;--gold:#A8771F;--gold-deep:#7a5615;--paper:#fffdf6;}
   *{box-sizing:border-box;}
   html,body{margin:0;padding:0;height:100%;}
@@ -1262,6 +1262,11 @@ ${NOTES_FONT_FACES}
 </body>
 </html>`
 }
+
+// Serves the current embedded handwriting @font-face CSS to the renderer so the notes
+// editor can inject it into any note it opens — including ones created before a font
+// was added — so every toolbar font renders and is persisted on the next save.
+ipcMain.handle('notes:fontFaces', () => NOTES_FONT_FACES)
 
 ipcMain.handle('fs:createNotesFile', async (_e, folderPath: string, author?: string) => {
   try {

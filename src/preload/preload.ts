@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   createFolder:    (parentPath:string, name:string) => ipcRenderer.invoke('fs:createFolder', parentPath, name),
   testWriteAccess: (folderPath:string) => ipcRenderer.invoke('fs:testWriteAccess', folderPath),
   createNotesFile: (p:string, author?:string) => ipcRenderer.invoke('fs:createNotesFile', p, author),
+  getNotesFontFaces: () => ipcRenderer.invoke('notes:fontFaces') as Promise<string>,
   startNativeDrag: (paths:string[]) => ipcRenderer.send('fs:startNativeDrag', paths),
   readTextFile:    (p:string) => ipcRenderer.invoke('fs:readTextFile', p),
   writeTextFile:   (p:string, content:string) => ipcRenderer.invoke('fs:writeTextFile', p, content),

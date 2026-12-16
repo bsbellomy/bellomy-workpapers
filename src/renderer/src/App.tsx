@@ -82,6 +82,7 @@ const api = (window as unknown as { electronAPI?: {
   createFolder:   (parentPath:string,name:string)=>Promise<{ok:boolean;error?:string;path?:string}>
   testWriteAccess:(folderPath:string)=>Promise<{ok:boolean;error?:string}>
   createNotesFile:(p:string,author?:string)=>Promise<{ok:boolean;error?:string;path?:string;openError?:string}>
+  getNotesFontFaces:()=>Promise<string>
   startNativeDrag:(paths:string[])=>void
   readTextFile:   (p:string)=>Promise<{ok:boolean;error?:string;content?:string}>
   writeTextFile:  (p:string,content:string)=>Promise<{ok:boolean;error?:string}>
@@ -2379,6 +2380,18 @@ function NotesEditor({initialHtml,path}:{initialHtml:string;path:string}){
     docRef.current=doc
     if(!doc) return
     try{ doc.execCommand('styleWithCSS',false,'true') }catch{/* ignore */}
+    // Ensure the full current handwriting font set is present in this note, even if it
+    // was created before some fonts were added — so every toolbar font renders. This
+    // becomes part of the file on the next save, permanently upgrading older notes.
+    ;(async()=>{
+      try{
+        const faces=await api?.getNotesFontFaces(); if(!faces||!docRef.current) return
+        const d=docRef.current
+        let st=d.getElementById('bw-fonts') as HTMLStyleElement|null
+        if(!st){ st=d.createElement('style'); st.id='bw-fonts'; d.head.appendChild(st) }
+        if(st.textContent!==faces){ st.textContent=faces; scheduleSave() }
+      }catch{/* ignore */}
+    })()
     const c=doc.querySelector('.bw-content') as HTMLElement|null
     if(c){
       c.addEventListener('input',scheduleSave)
