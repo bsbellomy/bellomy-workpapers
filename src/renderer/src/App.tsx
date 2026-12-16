@@ -2330,8 +2330,8 @@ function NotesEditor({initialHtml,path}:{initialHtml:string;path:string}){
   const lastRange=useRef<Range|null>(null)
   const saveTimer=useRef<ReturnType<typeof setTimeout>|null>(null)
   const [status,setStatus]=useState<'idle'|'saving'|'saved'>('idle')
-  const [font,setFont]=useState('Caveat')
-  const [size,setSize]=useState(28)
+  const [font,setFont]=useState('Permanent Marker')
+  const [size,setSize]=useState(22)
 
   const scheduleSave=useCallback(()=>{
     if(saveTimer.current) clearTimeout(saveTimer.current)
