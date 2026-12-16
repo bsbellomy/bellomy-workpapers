@@ -84,6 +84,7 @@ const api = (window as unknown as { electronAPI?: {
   createNotesFile:(p:string,author?:string)=>Promise<{ok:boolean;error?:string;path?:string;openError?:string}>
   getNotesFontFaces:()=>Promise<string>
   getNotesFontFaceMap:()=>Promise<Record<string,string>>
+  printHtml:(p:string)=>Promise<{ok:boolean;error?:string}>
   startNativeDrag:(paths:string[])=>void
   readTextFile:   (p:string)=>Promise<{ok:boolean;error?:string;content?:string}>
   writeTextFile:  (p:string,content:string)=>Promise<{ok:boolean;error?:string}>
@@ -2368,27 +2369,42 @@ function NotesEditor({initialHtml,path}:{initialHtml:string;path:string}){
   const [font,setFont]=useState('Permanent Marker')
   const [size,setSize]=useState(22)
 
+  // Serialize a CLONE so the live doc keeps the full font set for editing while the
+  // SAVED file embeds only the fonts the note actually uses — keeping the file small so
+  // writes to mapped/network drives stay fast. Returns the self-contained HTML, or null.
+  const buildSaveHtml=useCallback(()=>{
+    const doc=docRef.current; if(!doc) return null
+    const clone=doc.documentElement.cloneNode(true) as HTMLElement
+    const map=faceMapRef.current
+    if(map){
+      const used=usedFamilies(doc,map)
+      let st=clone.querySelector('#bw-fonts') as HTMLStyleElement|null
+      if(!st){ st=doc.createElement('style'); st.id='bw-fonts'; clone.querySelector('head')?.appendChild(st) }
+      st.textContent=used.map(f=>map[f]).join('\n')
+    }
+    return '<!DOCTYPE html>\n'+clone.outerHTML
+  },[])
+
   const scheduleSave=useCallback(()=>{
     if(saveTimer.current) clearTimeout(saveTimer.current)
     setStatus('saving')
     saveTimer.current=setTimeout(async()=>{
-      const doc=docRef.current; if(!doc) return
-      // Serialize a CLONE so the live doc keeps the full font set for editing while the
-      // SAVED file embeds only the fonts the note actually uses — keeping the file small
-      // so writes to mapped/network drives stay fast.
-      const clone=doc.documentElement.cloneNode(true) as HTMLElement
-      const map=faceMapRef.current
-      if(map){
-        const used=usedFamilies(doc,map)
-        let st=clone.querySelector('#bw-fonts') as HTMLStyleElement|null
-        if(!st){ st=doc.createElement('style'); st.id='bw-fonts'; clone.querySelector('head')?.appendChild(st) }
-        st.textContent=used.map(f=>map[f]).join('\n')
-      }
-      const html='<!DOCTYPE html>\n'+clone.outerHTML
+      const html=buildSaveHtml(); if(html==null) return
       await api?.writeTextFile(path,html)
       setStatus('saved')
     },600)
-  },[path])
+  },[path,buildSaveHtml])
+
+  // Flush any pending save, then print the saved note through Chromium (which honours the
+  // note's embedded fonts and @media print rules — so the letterhead, colours, fonts and
+  // sizes print exactly as shown, on its own clean page).
+  async function printNote(){
+    if(saveTimer.current){ clearTimeout(saveTimer.current); saveTimer.current=null }
+    const html=buildSaveHtml()
+    if(html!=null){ setStatus('saving'); await api?.writeTextFile(path,html); setStatus('saved') }
+    const r=await api?.printHtml(path)
+    if(r&&!r.ok) alert('Print failed: '+(r.error??''))
+  }
 
   const saveSelection=useCallback(()=>{
     const doc=docRef.current; if(!doc) return
@@ -2415,8 +2431,14 @@ function NotesEditor({initialHtml,path}:{initialHtml:string;path:string}){
   function applyFontSize(px:number){
     const doc=focusRestore(); if(!doc) return
     try{
+      // execCommand('fontSize') only emits a <font size> tag we can rewrite to an exact
+      // px when styleWithCSS is OFF; with it ON (needed for colour/font commands) it
+      // applies a fixed keyword size and the px never takes effect — so every size looked
+      // the same. Toggle it off for this one command, convert to px, then restore.
+      doc.execCommand('styleWithCSS',false,'false')
       doc.execCommand('fontSize',false,'7')
       doc.querySelectorAll('font[size="7"]').forEach(f=>{ const el=f as HTMLElement; el.removeAttribute('size'); el.style.fontSize=px+'px' })
+      doc.execCommand('styleWithCSS',false,'true')
     }catch{/* ignore */}
     saveSelection(); scheduleSave()
   }
@@ -2483,6 +2505,9 @@ function NotesEditor({initialHtml,path}:{initialHtml:string;path:string}){
         <button onMouseDown={stop} onClick={()=>exec('insertUnorderedList')} style={btn} title="Bullet list">•</button>
         <button onMouseDown={stop} onClick={()=>exec('insertOrderedList')} style={{...btn,fontSize:11}} title="Numbered list">1.</button>
         <button onMouseDown={stop} onClick={()=>exec('removeFormat')} style={{...btn,fontSize:11}} title="Clear formatting">⨯</button>
+        <button onMouseDown={stop} onClick={printNote} style={{...btn,width:'auto',padding:'0 8px',gap:5,color:C.ochreDeep}} title="Print this note">
+          <Printer size={14}/><span style={{fontSize:11}}>Print</span>
+        </button>
         <div className="flex-1"/>
         <span className="mono" style={{fontSize:10,color:C.inkFaint}}>{status==='saving'?'Saving…':status==='saved'?'Saved':''}</span>
       </div>
@@ -3093,7 +3118,11 @@ export default function App(){
 
   async function handlePrint(){
     if(!api||!selectedFile) return
-    const r=await api.printFile(selectedFile.path)
+    // HTML notes render through Chromium (embedded fonts + @media print); PDFs use the
+    // PDF print path. (A note's own toolbar Print button also flushes unsaved edits.)
+    const r=isHtmlFile(selectedFile.name)
+      ? await api.printHtml(selectedFile.path)
+      : await api.printFile(selectedFile.path)
     if(!r.ok) alert('Print failed: '+(r.error??''))
   }
 

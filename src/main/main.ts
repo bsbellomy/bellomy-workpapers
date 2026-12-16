@@ -1148,6 +1148,16 @@ async function printPdf(filePath: string): Promise<{ ok: boolean; error?: string
 
 ipcMain.handle('fs:printFile', async (_e, filePath: string) => printPdf(filePath))
 
+// Print a self-contained HTML note: render it in Chromium (which honours its embedded
+// fonts and @media print CSS) rather than the PDF print-verb path. Falls back to opening
+// the file for a manual Ctrl+P if the render-print can't complete.
+ipcMain.handle('fs:printHtml', async (_e, filePath: string) => {
+  const viaChromium = await electronPrintPdf(filePath)
+  if (viaChromium.ok) return viaChromium
+  try { await shell.openPath(filePath) } catch { /* best effort */ }
+  return { ok: false, error: 'Could not print directly on this PC. The note was opened — press Ctrl+P to print it.' }
+})
+
 // ── Print bytes (single page) — write temp file and print ─────────────────────
 ipcMain.handle('fs:printBytes', async (_e, bytes: ArrayBuffer) => {
   const tmpPath = path.join(app.getPath('temp'), `bellomy-print-${Date.now()}.pdf`)
