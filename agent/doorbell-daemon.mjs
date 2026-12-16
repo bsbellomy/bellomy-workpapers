@@ -134,6 +134,68 @@ const setStatus = (id, status, note) => api('POST', `/job/${id}/status`, { statu
 const findJob = async id => ((await api('GET', '/jobs')).jobs || []).find(j => j.id === id) || null
 const AGENT = `doorbell-daemon@${process.env.COMPUTERNAME || 'unknown'}`
 
+// -- credential preflight ---------------------------------------------------
+// A dead Claude CLI credential kills a headless run in about three seconds, and the job is
+// burned to `error` on the way past: the daemon claims it, spawns claude, claude exits 1
+// with "OAuth session expired and could not be refreshed", and the log says only that it
+// failed. That is job Gu1IxXqsImRo (2026-12-16) and PNKLDg2T7ZJs (
+// 2026-10-28) -- the same cause seven weeks apart, diagnosed from scratch both times.
+//
+// The OAuth refresh token EXPIRES (one lapsed 2026-11-25, three weeks before the job
+// that tripped over it), so this is a certainty on a long-lived unattended box, not an edge
+// case. Check BEFORE claiming, so a dead credential costs a log line and not a client's job.
+const CRED = join(process.env.USERPROFILE || process.env.HOME || '', '.claude', '.credentials.json')
+
+function credentialTrouble() {
+  let c
+  try {
+    c = JSON.parse(readFileSync(CRED, 'utf8')).claudeAiOauth
+  } catch (e) {
+    return `cannot read ${CRED}: ${e.message}`
+  }
+  if (!c) return `no claudeAiOauth block in ${CRED} -- the CLI has never signed in as this account`
+  if (!c.accessToken && !c.refreshToken) return 'both CLI tokens are EMPTY -- sign in again'
+  const now = Date.now()
+  if (c.refreshTokenExpiresAt && c.refreshTokenExpiresAt < now)
+    return `the refresh token expired ${new Date(c.refreshTokenExpiresAt).toISOString()} -- nothing left to refresh with`
+  if (!c.refreshToken && c.expiresAt && c.expiresAt < now)
+    return `the access token expired ${new Date(c.expiresAt).toISOString()} and there is no refresh token`
+  return null
+}
+
+// Warn while it can still be fixed calmly, rather than at the moment a job needs it.
+function credentialWarning() {
+  try {
+    const c = JSON.parse(readFileSync(CRED, 'utf8')).claudeAiOauth
+    const days = c && c.refreshTokenExpiresAt ? (c.refreshTokenExpiresAt - Date.now()) / 864e5 : null
+    if (days !== null && days > 0 && days < 7) return `CLI refresh token expires in ${days.toFixed(1)} days`
+  } catch {}
+  return null
+}
+
+let credComplained = ''
+
+function credentialBlocks(why) {
+  const trouble = credentialTrouble()
+  if (!trouble) {
+    if (credComplained) {
+      log('CLI credential is healthy again -- resuming auto-run')
+      credComplained = ''
+    }
+    const warn = credentialWarning()
+    if (warn) log('WARNING:', warn, '-- run `claude` once on this box to refresh it')
+    return false
+  }
+  // Say it once per distinct cause, not on every 10-minute sweep.
+  if (credComplained !== trouble) {
+    credComplained = trouble
+    log(`[${why}] AUTO-RUN PAUSED -- ${trouble}.`)
+    log('  Jobs stay QUEUED and nothing is claimed until this is fixed. On this box, as the')
+    log('  account the service runs as, run `claude` once interactively and finish sign-in.')
+  }
+  return true
+}
+
 // ── dispatch ────────────────────────────────────────────────────────────────
 let busy = false
 const announced = new Set()   // job ids we have already said "waiting for a human" about
@@ -202,6 +264,9 @@ async function dispatch(why) {
     }
 
     if (!queued.some(j => AUTO_RUN.has(j.process))) return
+
+    // Do not claim what we cannot run: a burned job is worse than a late one.
+    if (credentialBlocks(why)) return
 
     // Claim the oldest job OF A TYPE WE MAY RUN. Without the filter the claim
     // takes the oldest queued job of any type, so a request or return job
@@ -324,6 +389,22 @@ if (typeof WebSocket === 'undefined') {
 
 setInterval(() => dispatch('sweep'), SWEEP_MS)
 log(`doorbell daemon starting — worker ${BASE}, auto-run: ${[...AUTO_RUN].join(',') || 'nothing'}`)
+
+// Say the credential is dead AT STARTUP, not only when a job arrives. The claim-time
+// guard sits behind an "is anything queued?" check, so a box whose credential lapsed
+// while the queue was empty would look perfectly healthy until the next job tripped
+// over it -- which is exactly how the 2026-12-16 job was lost.
+{
+  const trouble = credentialTrouble()
+  if (trouble) {
+    log(`STARTUP: the Claude CLI credential is NOT USABLE -- ${trouble}.`)
+    log('  Auto-run is paused. Jobs will stay QUEUED until `claude` is signed in again')
+    log('  on this box, as the account this service runs as.')
+  } else {
+    const warn = credentialWarning()
+    log(warn ? `STARTUP: credential OK, but ${warn}` : 'STARTUP: Claude CLI credential OK')
+  }
+}
 
 for (;;) {
   let why
