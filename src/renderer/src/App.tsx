@@ -2322,7 +2322,7 @@ function UploadInboxModal({onClose,onSaved}:{onClose:()=>void;onSaved:()=>void})
 // the browser's own rich-text commands on that document. sandbox="allow-same-origin"
 // WITHOUT allow-scripts lets this parent read/format the doc while any script that
 // ever ends up pasted into the notes can never run.
-const NOTE_FONTS=['Caveat','Patrick Hand','Kalam','Dancing Script','Shadows Into Light','Architects Daughter','Gloria Hallelujah','Reenie Beanie','Georgia','Times New Roman','Arial','Calibri','Segoe UI','Verdana','Trebuchet MS','Courier New']
+const NOTE_FONTS=['Caveat','Patrick Hand','Kalam','Dancing Script','Shadows Into Light','Architects Daughter','Gloria Hallelujah','Reenie Beanie','Indie Flower','Permanent Marker','Coming Soon','Georgia','Times New Roman','Arial','Calibri','Segoe UI','Verdana','Trebuchet MS','Courier New']
 const NOTE_SIZES=[12,14,16,18,20,22,24,28,32]
 function NotesEditor({initialHtml,path}:{initialHtml:string;path:string}){
   const iframeRef=useRef<HTMLIFrameElement|null>(null)
