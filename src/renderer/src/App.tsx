@@ -2321,16 +2321,16 @@ function UploadInboxModal({onClose,onSaved}:{onClose:()=>void;onSaved:()=>void})
 // the browser's own rich-text commands on that document. sandbox="allow-same-origin"
 // WITHOUT allow-scripts lets this parent read/format the doc while any script that
 // ever ends up pasted into the notes can never run.
-const NOTE_FONTS=['Georgia','Times New Roman','Arial','Calibri','Segoe UI','Verdana','Trebuchet MS','Courier New']
-const NOTE_SIZES=[11,12,13,14,16,18,22,28]
+const NOTE_FONTS=['Caveat','Patrick Hand','Georgia','Times New Roman','Arial','Calibri','Segoe UI','Verdana','Trebuchet MS','Courier New']
+const NOTE_SIZES=[12,14,16,18,20,22,24,28,32]
 function NotesEditor({initialHtml,path}:{initialHtml:string;path:string}){
   const iframeRef=useRef<HTMLIFrameElement|null>(null)
   const docRef=useRef<Document|null>(null)
   const lastRange=useRef<Range|null>(null)
   const saveTimer=useRef<ReturnType<typeof setTimeout>|null>(null)
   const [status,setStatus]=useState<'idle'|'saving'|'saved'>('idle')
-  const [font,setFont]=useState('Georgia')
-  const [size,setSize]=useState(15)
+  const [font,setFont]=useState('Caveat')
+  const [size,setSize]=useState(24)
 
   const scheduleSave=useCallback(()=>{
     if(saveTimer.current) clearTimeout(saveTimer.current)

@@ -7,6 +7,7 @@ import crypto from 'crypto'
 import os from 'os'
 import { pathToFileURL } from 'url'
 import * as ann from './annotations'
+import { NOTES_FONT_FACES } from './notesFonts'
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged
 
@@ -1227,6 +1228,7 @@ function notesTemplate(title: string, metaMain: string, metaSub: string): string
 <meta name="bellomy-notes" content="1">
 <title>${title}</title>
 <style>
+${NOTES_FONT_FACES}
   :root{--ink:#2a2118;--ink-soft:#5a4e3f;--gold:#A8771F;--gold-deep:#7a5615;--paper:#fffdf6;}
   *{box-sizing:border-box;}
   html,body{margin:0;padding:0;height:100%;}
@@ -1243,7 +1245,7 @@ function notesTemplate(title: string, metaMain: string, metaSub: string): string
   .tag{font-family:Arial,Helvetica,sans-serif;font-size:10px;letter-spacing:2.5px;text-transform:uppercase;color:var(--gold-deep);margin-top:3px;}
   .meta{font-family:Arial,Helvetica,sans-serif;font-size:11px;color:var(--ink-soft);text-align:right;line-height:1.7;}
   .meta b{color:var(--ink);font-size:12px;}
-  .bw-content{padding:28px 52px 0;min-height:560px;font-size:15px;line-height:1.9;outline:none;}
+  .bw-content{padding:28px 52px 0;min-height:560px;font-family:'Caveat','Segoe Script',cursive;font-size:24px;line-height:1.4;outline:none;}
   .bw-content:empty::before{content:'Start typing your notes\\2026';color:#bcae95;font-style:italic;}
   .bw-content p{margin:0 0 12px;}
   @media print{body{background:#fff;padding:0;}.sheet{box-shadow:none;border:none;}}
