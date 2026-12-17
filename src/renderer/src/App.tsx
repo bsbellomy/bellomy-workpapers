@@ -2482,6 +2482,15 @@ function NotesEditor({initialHtml,path}:{initialHtml:string;path:string}){
       c.addEventListener('keyup',saveSelection)
       c.addEventListener('mouseup',saveSelection)
       doc.addEventListener('selectionchange',saveSelection)
+      // Paste as plain text so pasted content adopts the note's font/size/colour at the
+      // cursor instead of dragging in the source's formatting.
+      c.addEventListener('paste',(e)=>{
+        const ev=e as ClipboardEvent
+        ev.preventDefault()
+        const text=(ev.clipboardData?.getData('text/plain')||'').replace(/\r\n/g,'\n')
+        if(text) doc.execCommand('insertText',false,text)
+        scheduleSave()
+      })
       setTimeout(()=>c.focus(),30)
     }
   }
